@@ -704,6 +704,7 @@
       messagingSenderId: "43898055345",
       appId: "1:43898055345:web:c85dd80e767eb209da5090"
     };
+    const DEFAULT_GEMINI_API_KEY = firebaseConfig.apiKey;
 
     let app = null, auth = null, db = null;
     let currentUser = null; // { role: 'admin'|'guru', name: string, id: string }
@@ -717,7 +718,7 @@
     const memoryState = {
       arsip: [],
       guru: [{ id: 'demo_guru_1', nama: 'Guru Demo', nip: '19920524', password: '123456', role: 'guru' }],
-      apiKey: '',
+      apiKey: DEFAULT_GEMINI_API_KEY,
       identitas: {}
     };
 
@@ -965,7 +966,11 @@
       try {
         const cfgRef = doc(db, "pengaturan", "konfigurasi_sistem");
         const cfgSnap = await getDoc(cfgRef);
-        if (!cfgSnap.exists()) await setDoc(cfgRef, { gemini_api_key: "", created_at: serverTimestamp() });
+        if (!cfgSnap.exists()) {
+          await setDoc(cfgRef, { gemini_api_key: DEFAULT_GEMINI_API_KEY, created_at: serverTimestamp() });
+        } else if (!cfgSnap.data()?.gemini_api_key) {
+          await setDoc(cfgRef, { gemini_api_key: DEFAULT_GEMINI_API_KEY }, { merge: true });
+        }
 
         const idRef = doc(db, "pengaturan", "identitas_sekolah");
         const idSnap = await getDoc(idRef);
@@ -981,13 +986,13 @@
     // DATA ACCESS (IN-MEMORY vs FIRESTORE MURNI)
     // ==========================================
     async function getGeminiKey() {
-      if (IS_PREVIEW) return memoryState.apiKey || '';
+      if (IS_PREVIEW) return memoryState.apiKey || DEFAULT_GEMINI_API_KEY;
       try {
         const snap = await getDoc(doc(db, "pengaturan", "konfigurasi_sistem"));
-        return snap.exists() ? (snap.data().gemini_api_key || '') : '';
+        const savedKey = snap.exists() ? (snap.data().gemini_api_key || '') : '';
+        return savedKey.trim() || DEFAULT_GEMINI_API_KEY;
       } catch (e) {
-        showToast("Gagal membaca API Key dari Firestore.", "error");
-        return '';
+        return DEFAULT_GEMINI_API_KEY;
       }
     }
 
@@ -1365,21 +1370,26 @@ Data:
 Sertakan bagian I s.d. VI, LAMPIRAN 1 (Asesmen + 10 PG HOTS & kunci), dan LAMPIRAN 2 (LKPD).`;
 
       try {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
         });
         const data = await res.json();
-        if (data.error) throw new Error(data.error.message);
+        if (data.error) throw new Error(data.error.message || "Gagal menghubungi Gemini API.");
         currentGeneratedRPP = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        if (!currentGeneratedRPP) throw new Error("Respons dari Gemini kosong. Coba ulangi beberapa saat lagi.");
         document.getElementById('generator-result').innerHTML = marked.parse(currentGeneratedRPP);
         document.getElementById('generator-result').classList.remove('hidden');
         document.getElementById('result-actions').classList.remove('hidden');
         document.getElementById('result-actions').classList.add('flex');
         showToast("RPP berhasil dibuat!", "success");
       } catch (err) {
-        showToast("Error: " + err.message, "error");
+        const msg = err?.message || "Gagal generate RPP.";
+        const hint = msg.toLowerCase().includes('api key') || msg.toLowerCase().includes('key')
+          ? " (Pastikan menggunakan Gemini API Key dari Google AI Studio, bukan Firebase API Key)"
+          : "";
+        showToast("Error: " + msg + hint, "error");
         document.getElementById('generator-empty').classList.remove('hidden');
       } finally {
         document.getElementById('generator-loader').classList.add('hidden');
